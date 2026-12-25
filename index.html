@@ -7,7 +7,7 @@
   <title>7 little secrets</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=Plus+Jakarta+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Plus+Jakarta+Sans:wght@400;500&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
@@ -226,14 +226,49 @@
       padding: 18px 0;
     }
     .admin-day:last-child { border-bottom: none; }
-    .admin-day h3 {
+    .admin-day h3, .visits-box h3 {
       font-family: 'Cormorant Garamond', serif;
       font-style: italic;
       font-size: 1.6rem;
       margin-bottom: 10px;
     }
-    .admin-controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+    .admin-controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 24px; }
     .admin-controls button { width: auto; }
+
+    .visits-box {
+      background: rgba(255, 255, 255, 0.55);
+      border: 1px solid var(--border);
+      padding: 18px;
+      margin-bottom: 24px;
+    }
+    .visits-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .visits-header button {
+      width: auto;
+      padding: 7px 14px;
+      font-size: 0.72rem;
+    }
+    .visits-list {
+      max-height: 210px;
+      overflow-y: auto;
+      font-size: 0.85rem;
+    }
+    .visit-row {
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(44, 34, 59, 0.12);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .visit-row:last-child { border-bottom: none; }
+    .visit-time { color: var(--muted); white-space: nowrap; font-size: 0.78rem; }
+
     .preview-thumb { width: 70px; height: 70px; object-fit: cover; border: 1px solid var(--border); margin: 8px 0 12px; display: block; }
     .hidden { display: none !important; }
   </style>
@@ -282,10 +317,22 @@
 
     <div id="admin-view" class="hidden admin-panel">
       <div class="admin-controls">
-        <button onclick="resetTimer()">Сбросить таймер (начать заново)</button>
-        <button onclick="previewAsGuest()">Посмотреть глазами гостя</button>
+        <button onclick="resetTimer()">Сбросить таймер</button>
+        <button onclick="previewAsGuest()">Глазами гостя</button>
         <button onclick="logout()">Выйти</button>
       </div>
+
+      <div class="visits-box">
+        <div class="visits-header">
+          <h3>Журнал посещений</h3>
+          <div style="display:flex; gap:8px;">
+            <button onclick="loadVisits()">Обновить</button>
+            <button onclick="clearVisits()">Очистить</button>
+          </div>
+        </div>
+        <div class="visits-list" id="visits-list">Загрузка...</div>
+      </div>
+
       <div id="admin-days-list"></div>
     </div>
   </div>
@@ -310,10 +357,26 @@
     let secretsData = [];
     let startedAt = null;
     let timerInterval = null;
+    let isPreview = false;
 
     document.getElementById('pass-input').addEventListener('keypress', (e) => {
       if (e.key === 'Enter') handleLogin();
     });
+
+    function getDeviceLabel() {
+      const ua = navigator.userAgent;
+      if (/iPhone/i.test(ua)) return 'iPhone';
+      if (/iPad/i.test(ua)) return 'iPad';
+      if (/Android/i.test(ua)) return 'Android';
+      if (/Mac/i.test(ua)) return 'Mac';
+      if (/Windows/i.test(ua)) return 'Windows';
+      return 'Браузер';
+    }
+
+    async function logVisit(action) {
+      if (isPreview) return;
+      await db.from('visits').insert({ action, device: getDeviceLabel() });
+    }
 
     async function handleLogin() {
       const val = document.getElementById('pass-input').value.trim();
@@ -321,6 +384,7 @@
       err.textContent = '';
 
       if (val === GUEST_PASS) {
+        isPreview = false;
         await initGuest();
       } else if (val === ADMIN_PASS) {
         await initAdmin();
@@ -330,11 +394,8 @@
     }
 
     async function fetchData() {
-      const { data: secrets, error: secErr } = await db.from('secrets').select('*').order('day');
-      const { data: state, error: stErr } = await db.from('app_state').select('*').eq('id', 1).single();
-      if (secErr || stErr) {
-        console.error(secErr || stErr);
-      }
+      const { data: secrets } = await db.from('secrets').select('*').order('day');
+      const { data: state } = await db.from('app_state').select('*').eq('id', 1).single();
       secretsData = secrets || [];
       startedAt = state?.started_at ? new Date(state.started_at) : null;
     }
@@ -345,6 +406,8 @@
         startedAt = new Date();
         await db.from('app_state').update({ started_at: startedAt.toISOString() }).eq('id', 1);
       }
+      await logVisit('Вход по паролю');
+
       document.getElementById('login-view').classList.add('hidden');
       document.getElementById('admin-view').classList.add('hidden');
       document.getElementById('guest-view').classList.remove('hidden');
@@ -375,7 +438,7 @@
 
         const card = document.createElement('div');
         card.className = `door ${isUnlocked ? 'unlocked' : 'locked'}`;
-        card.innerHTML = `<div class="door-num">0${i}</div> <div class="door-status">${isUnlocked ? 'open secret' : formatCountdown(unlockTime - now)}</div>`;
+        card.innerHTML = `<div class="door-num">0${i}</div><div class="door-status">${isUnlocked ? 'open secret' : formatCountdown(unlockTime - now)}</div>`;
 
         if (isUnlocked) {
           card.onclick = () => openSecret(item);
@@ -385,6 +448,7 @@
     }
 
     function openSecret(item) {
+      logVisit(`Открыт секрет 0${item.day}`);
       document.getElementById('modal-day-label').textContent = `secret 0${item.day}`;
       const img = document.getElementById('modal-img');
       if (item.image_url) {
@@ -403,12 +467,37 @@
       }
     }
 
+    async function loadVisits() {
+      const box = document.getElementById('visits-list');
+      const { data, error } = await db.from('visits').select('*').order('created_at', { ascending: false }).limit(50);
+      if (error) {
+        box.textContent = 'Сначала выполните SQL-запрос для таблицы visits.';
+        return;
+      }
+      if (!data || data.length === 0) {
+        box.textContent = 'Пока никто не заходил.';
+        return;
+      }
+      box.innerHTML = data.map(v => {
+        const d = new Date(v.created_at);
+        const timeStr = d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        return `<div class="visit-row"><span>${v.action} (${v.device || ''})</span><span class="visit-time">${timeStr}</span></div>`;
+      }).join('');
+    }
+
+    async function clearVisits() {
+      await db.from('visits').delete().neq('id', 0);
+      loadVisits();
+    }
+
     async function initAdmin() {
       await fetchData();
       document.getElementById('login-view').classList.add('hidden');
       document.getElementById('guest-view').classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
       document.getElementById('sub-text').textContent = 'admin mode';
+
+      loadVisits();
 
       const list = document.getElementById('admin-days-list');
       list.innerHTML = '';
@@ -417,7 +506,7 @@
         const item = secretsData.find(s => s.day === i) || { day: i, image_url: '', note: '' };
         const div = document.createElement('div');
         div.className = 'admin-day';
-        div.innerHTML = `<h3>День 0${item.day}</h3> <input type="file" accept="image/*" id="file-${item.day}" /> <img id="thumb-${item.day}" src="${item.image_url || ''}" class="preview-thumb ${item.image_url ? '' : 'hidden'}" /> <textarea id="note-${item.day}" placeholder="Подпись к фото (необязательно)">${item.note || ''}</textarea> <button onclick="saveDay(${item.day})" id="btn-${item.day}">Сохранить день 0${item.day}</button>`;
+        div.innerHTML = `<h3>День 0${item.day}</h3><input type="file" accept="image/*" id="file-${item.day}" /><img id="thumb-${item.day}" src="${item.image_url || ''}" class="preview-thumb ${item.image_url ? '' : 'hidden'}" /><textarea id="note-${item.day}" placeholder="Подпись к фото (необязательно)">${item.note || ''}</textarea><button onclick="saveDay(${item.day})" id="btn-${item.day}">Сохранить день 0${item.day}</button>`;
         list.appendChild(div);
       }
     }
@@ -434,7 +523,7 @@
         const fileName = `day_${day}_${Date.now()}.${file.name.split('.').pop()}`;
         const { error: uploadError } = await db.storage.from('photos').upload(fileName, file);
         if (uploadError) {
-          alert('Ошибка загрузки фото. Проверьте, что бакет photos создан и публичен: ' + uploadError.message);
+          alert('Ошибка загрузки фото: ' + uploadError.message);
           btn.textContent = `Сохранить день 0${day}`;
           return;
         }
@@ -444,7 +533,7 @@
 
       const { error: dbError } = await db.from('secrets').upsert({ day, image_url: imageUrl, note });
       if (dbError) {
-        alert('Ошибка сохранения в базу. Проверьте SQL-таблицы: ' + dbError.message);
+        alert('Ошибка сохранения в базу: ' + dbError.message);
         btn.textContent = `Сохранить день 0${day}`;
         return;
       }
@@ -465,6 +554,7 @@
     }
 
     function previewAsGuest() {
+      isPreview = true;
       initGuest();
     }
 
